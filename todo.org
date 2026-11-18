@@ -120,3 +120,53 @@ Use C-x w 1 (`window-toggle-side-windows') to hide or show the chat.
 * DONE remove waiting for model, cell
 CLOSED: [2026-11-15 Sun 01:29]
 redundant info in top status of ema
+
+* TODO [#B] compaction / trim strategies
+- manual compaction / trim
+- compact part of conversation and replace the part, with links to
+  steps range
+  #+begin_quote
+› ok, tell me now what will happen in case of you exceed your context window limit?
+
+Short answer, from reading ema-llm.el: **there is no handling for it —
+nothing automatically trims or compacts the conversation, and no early
+warning.**
+
+What the code actually does:
+
+1. **The whole conversation is sent every turn.** `ema-llm-request`
+   (system prompt, all MESSAGES, all TOOLS) goes into the body as-is:
+   `(vconcat messages)` in `ema--anthropic-body` /
+   `ema--openai-messages`. There is no `max_tokens` on the input side,
+   no trimming of old turns, no summarization.
+
+2. **A context-window overflow is just an HTTP 4xx.**
+   `ema--response-reply` turns it into `(:error "HTTP 400: …")` —
+   through `ema--error-text`. For Anthropic the message names the
+   field; for OpenAI-compatible providers you get whatever message the
+   API returns.
+
+3. **It is not retried.** `ema--response-retry-p` retries only 429 and
+   5xx (at most 2 attempts). A 400 from a too-long conversation fails
+   immediately and the callback gets the error — the turn just dies
+   with the error text.
+
+4. **No feedback loop exists.** `:usage` (in/out/cached tokens) is
+   parsed on every reply, but nothing reads it back to estimate how
+   close you are to the limit, and nothing changes behavior based on
+   it. It only shows up in the display.
+
+So in practice: your chat grows turn by turn, and one day you send one
+message too many → an HTTP 400 naming the token limit appears in the
+chat as an error, and the conversation is stuck — you would have to
+start a new one (a fresh conversation, because the history is replayed
+whole).
+
+If you want, I can suggest a focused change — for example a soft
+compaction step that drops or summarizes the oldest turns when `:usage
+:in` crosses a threshold, before the 400 ever happens. That would be a
+diff you review, not something I'd do unasked.
+  #+end_quote
+
+* DONE render replies as markdown
+CLOSED: [2026-11-18 Wed 11:59]
