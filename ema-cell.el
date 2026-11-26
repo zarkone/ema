@@ -185,8 +185,10 @@ as text: a cell never signals; `ema--cell-failed' tells which it was."
                                (lambda () (eval form t))
                                (lambda (tool) (setq failed-tool tool))))))
             (quit (setq failure "Quit: the user stopped this cell with C-g."))
-            (error (setq failure (concat "error: " (error-message-string err)
-                                         (ema--error-hint err failed-tool)))))
+            (error (setq failure
+                         (let ((msg (error-message-string err)))
+                           (concat "error: " (ema--stub msg msg limit)
+                                   (ema--error-hint err failed-tool))))))
           (setq ema--cell-failed (and failure t))
           (ema--digest (with-current-buffer out (buffer-string))
                        (with-current-buffer (messages-buffer)
