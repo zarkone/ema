@@ -517,14 +517,29 @@ A plist (:root :name :files N), or nil when DIR is in no project."
     (list :root (project-root pr) :name (project-name pr)
           :files (length (project-files pr)))))
 
-(ema-deftool ema-project-files (&optional regexp dir)
+(defcustom ema-project-files-page 300
+  "`ema-project-files' returns at most this many files per call."
+  :type 'integer :group 'ema)
+
+(ema-deftool ema-project-files (&optional regexp dir offset)
   "Return the files of the project of DIR, relative to its root.
-With REGEXP, only the matching paths."
+With REGEXP, only the matching paths.  A page of `ema-project-files-page'
+files comes back, from the OFFSET-th file on (default 0); when more
+follow, the last element is a string with the call for the next page.
+`ema-project' has the count of all files."
   (let* ((default-directory (or dir default-directory))
          (pr (or (project-current nil) (error "Not in a project: %s" default-directory)))
          (root (project-root pr))
-         (files (mapcar (lambda (f) (file-relative-name f root)) (project-files pr))))
-    (if regexp (seq-filter (lambda (f) (string-match-p regexp f)) files) files)))
+         (files (mapcar (lambda (f) (file-relative-name f root)) (project-files pr)))
+         (files (if regexp (seq-filter (lambda (f) (string-match-p regexp f)) files) files))
+         (start (or offset 0))
+         (end (+ start ema-project-files-page))
+         (page (seq-take (nthcdr start files) ema-project-files-page)))
+    (if (> (length files) end)
+        (append page
+                (list (format "… files %d-%d of %d; next page: (ema-project-files %S %S %d)"
+                              (1+ start) end (length files) regexp dir end)))
+      page)))
 
 (defcustom ema-search-max-hits 200
   "`ema-search' returns at most this many hits."

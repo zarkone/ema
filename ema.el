@@ -352,12 +352,16 @@ in the queue, and recorded in the history."
   (let ((n (cl-incf ema--cell-count)))
     (ema--cell-started n code)
     (let* ((start (float-time))
-           (digest (let ((ema--current-chat (current-buffer)))
+           (digest (let ((ema--current-chat (current-buffer))
+                         (ema--spill-prefix
+                          (and ema--conversation
+                               (format "c%d-%d" ema--conversation n))))
                      (ema-eval-cell code full ema--origin)))
            (ms (round (* 1000 (- (float-time) start))))
            (status (if ema--cell-failed 'error 'done)))
       (when ema--conversation
-        (ema--history-cell ema--conversation n code digest status ms))
+        (ema--history-cell ema--conversation n code digest status ms
+                           ema--cell-spills))
       (ema--cell-ended digest status)
       digest)))
 

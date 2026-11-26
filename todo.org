@@ -170,3 +170,6 @@ diff you review, not something I'd do unasked.
 
 * DONE render replies as markdown
 CLOSED: [2026-11-18 Wed 11:59]
+
+* TODO take a look at history migration
+consider refactoring into a more generalized/centralized migration process

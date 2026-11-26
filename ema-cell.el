@@ -30,7 +30,8 @@
 ;;   => VALUE     the value of the last form
 ;;   error: …     in place of the value, when the cell failed
 ;;
-;; A long part is cut, and the whole object is stored for `ema-value'.
+;; A long part is cut; its whole text goes to a private file, and a value
+;; that is not a string is also stored for `ema-value'.
 ;; A cell never signals: an error or a C-g comes back as text.
 ;;
 ;; This file knows nothing of the chat.  ema.el decides when a cell runs
@@ -52,7 +53,7 @@
 
 (defconst ema--tool
   '(:name "eval"
-    :description "Evaluate Emacs Lisp in the user's live Emacs. All forms in `code` run in order; the result shows printed output, new *Messages* lines and the value of the last form. State persists: Emacs is the kernel. A long value is cut and stored; the result names the (ema-value N) call that returns it whole. Reply with text only, no tool call, to end the turn."
+    :description "Evaluate Emacs Lisp in the user's live Emacs. All forms in `code` run in order; the result shows printed output, new *Messages* lines and the value of the last form. State persists: Emacs is the kernel. A long value is cut; the result names the file that holds the whole text. Reply with text only, no tool call, to end the turn."
     :input_schema
     (:type "object"
      :properties
@@ -80,15 +81,70 @@
 A cell result that is too long ends with the N to pass here."
   (gethash n ema-values))
 
-(defun ema--stub (text object limit)
-  "Return TEXT, cut at LIMIT with a pointer to the stored OBJECT."
+;;;; Long values: the whole text goes to a private file
+
+(defcustom ema-spill-directory
+  (expand-file-name (format "ema-%d" (user-uid)) temporary-file-directory)
+  "The directory for the whole text of a cut cell result.
+It is created private (mode 700), and so are its files: a result can
+hold secrets.  Nothing here deletes them; the system cleans /tmp."
+  :type 'directory :group 'ema)
+
+(defcustom ema-spill-limit 5000000
+  "Characters of a cut result that are written to its file."
+  :type 'integer :group 'ema)
+
+(defvar ema--spill-prefix nil
+  "The name of the cell that runs, such as \"c34-2\" (conversation, cell), or nil.
+The chat binds it, so that a spill file is named after its cell and the
+history can point at it.")
+
+(defvar ema--cell-spills nil
+  "The spill files of the latest cell, in the order they were written.
+`ema-eval-cell' resets it; the chat records it in the history.")
+
+(defun ema--spill (text n part)
+  "Write TEXT, the cut result number N, to a private file; return its name.
+PART says which part of the cell it is: output, messages, value or error.
+Return nil when it cannot be written: the result is then cut as before."
+  (condition-case nil
+      (let ((dir (file-name-as-directory ema-spill-directory))
+            (coding-system-for-write 'utf-8-unix))
+        (with-file-modes #o700 (make-directory dir t))
+        (let ((file (expand-file-name
+                     (if ema--spill-prefix
+                         (format "%s-%s.txt" ema--spill-prefix part)
+                       (format "%s-%d-%s.txt"
+                               (format-time-string "%Y%m%d-%H%M%S") n part))
+                     dir)))
+          (with-file-modes #o600
+            (write-region (substring text 0 (min (length text) ema-spill-limit))
+                          nil file nil 'quiet))
+          (setq ema--cell-spills (nconc ema--cell-spills (list file)))
+          file))
+    (error nil)))
+
+(defun ema--stub (text object limit part)
+  "Return TEXT, cut at LIMIT with a pointer to the whole of it.
+The whole text is in a file, named after PART; a value that is not a
+string is also kept as OBJECT for `ema-value'."
   (if (<= (length text) limit)
       text
-    (let ((n (cl-incf ema--value-seq)))
-      (puthash n object ema-values)
+    (let* ((n (cl-incf ema--value-seq))
+           (file (ema--spill text n part))
+           (kept (or (null file) (not (stringp object)))))
+      (when kept (puthash n object ema-values))
       (remhash (- n ema-values-kept) ema-values)
-      (format "%s\n… [%d of %d chars shown. (ema-value %d) returns the whole value: slice or search it, never re-run the call that made it]"
-              (substring text 0 limit) limit (length text) n))))
+      (format "%s\n… [%d of %d chars shown.%s%s Never re-run the call that made it]"
+              (substring text 0 limit) limit (length text)
+              (if file
+                  (format " The whole text is in %s: read lines of it with (ema-buffer-text FILE from-line to-line), search it with (ema-search REGEXP %S %S)."
+                          file (file-name-nondirectory file)
+                          (file-name-directory file))
+                "")
+              (if kept
+                  (format " (ema-value %d) returns the whole value: slice or search it." n)
+                "")))))
 
 ;;;; Errors: what a failed cell teaches the model
 
@@ -158,11 +214,11 @@ PRINTED is what the cell printed, MESSAGES the new *Messages* lines.
 FAILURE is the text of an error or a quit; it replaces VALUE."
   (concat
    (unless (string-empty-p printed)
-     (concat "output:\n" (ema--stub printed printed limit) "\n"))
+     (concat "output:\n" (ema--stub printed printed limit "output") "\n"))
    (unless (string-empty-p messages)
-     (concat "messages:\n" (ema--stub messages messages limit) "\n"))
+     (concat "messages:\n" (ema--stub messages messages limit "messages") "\n"))
    (or failure
-       (concat "=> " (ema--stub (ema--value-text value) value limit)))))
+       (concat "=> " (ema--stub (ema--value-text value) value limit "value")))))
 
 (defun ema-eval-cell (code &optional full buffer)
   "Evaluate string CODE in BUFFER's context; return the digest for the model.
@@ -174,6 +230,7 @@ as text: a cell never signals; `ema--cell-failed' tells which it was."
         (out (generate-new-buffer " *ema-out*"))
         (messages-start (with-current-buffer (messages-buffer) (point-max-marker)))
         (value nil) (failure nil) (failed-tool nil))
+    (setq ema--cell-spills nil)
     (unwind-protect
         (progn
           (condition-case err
@@ -187,7 +244,7 @@ as text: a cell never signals; `ema--cell-failed' tells which it was."
             (quit (setq failure "Quit: the user stopped this cell with C-g."))
             (error (setq failure
                          (let ((msg (error-message-string err)))
-                           (concat "error: " (ema--stub msg msg limit)
+                           (concat "error: " (ema--stub msg msg limit "error")
                                    (ema--error-hint err failed-tool))))))
           (setq ema--cell-failed (and failure t))
           (ema--digest (with-current-buffer out (buffer-string))

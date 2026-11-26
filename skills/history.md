@@ -48,6 +48,16 @@ Which tools the cells call, most used first (the first symbol of a cell):
     select substr(code, 2, instr(code || ' ', ' ') - 2) as fn, count(*)
     from cells where conversation = ID group by fn order by 2 desc
 
+A cell result that was cut has its whole text in files under
+`/tmp/ema-<uid>/`, named `c<conversation>-<cell>-<part>.txt`. The paths
+are in `cells.spill`, one per line, and in the stub of `cells.result`:
+
+    select n, spill from cells where conversation = ID and spill is not null
+
+Read one with `ema-buffer-text`. The system cleans `/tmp`, so an old
+file may be gone: then the value is lost, and the call that made it has
+to run again.
+
 Cells that failed, and slow cells:
 
     select conversation, n, ms, substr(code, 1, 120), substr(result, 1, 200)

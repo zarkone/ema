@@ -48,8 +48,9 @@ for the buffer you are in.
 - **One tool.** The model calls `eval` with Emacs Lisp. Everything
   else is an ordinary documented function.
 - **Emacs is the persistent kernel.** What a cell defines stays
-  defined. A long result is cut and stored; `(ema-value N)` returns the
-  live object, so ema slices it and does not fetch it again.
+  defined. A long result is cut; the whole text goes to a private
+  file in `/tmp/ema-<uid>/` that ema reads and searches, and `(ema-value N)`
+  returns the live object of a value that is not a string.
 - **Docstrings are the documentation.** A new tool needs only a
   docstring to be known.
 - **Tools are discovered, not listed.** The prompt gives a full line
@@ -219,6 +220,9 @@ compiles and runs the tests in a separate Emacs (`ema-self-check`).
 | `ema-tools-daily-min-uses` | 5 | Recorded cells that call a tool before it counts as much used |
 | `ema-shell-timeout` | 10 | Seconds before `ema-shell` stops a command |
 | `ema-digest-limit` | 4000 | Characters of a cell result that the model sees |
+| `ema-spill-directory` | `/tmp/ema-<uid>` | Where the whole text of a cut result is written (private; the system cleans `/tmp`) |
+| `ema-spill-limit` | 5000000 | Characters of a cut result written to its file |
+| `ema-project-files-page` | 300 | Files that `ema-project-files` returns per call; the last element names the call for the next page |
 | `ema-display-action` | a side window | Where the chat opens |
 | `ema-history-enabled` | `t` | Record conversations |
 

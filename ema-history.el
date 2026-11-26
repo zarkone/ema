@@ -87,6 +87,7 @@
        n integer not null,        -- cell number in the conversation
        code text not null,
        result text,               -- the digest the model saw
+       spill text,                -- files with the whole text of its cut parts, one path per line
        status text,               -- done | error
        ms integer,
        time real not null)"
@@ -128,6 +129,12 @@
     (ignore-errors (sqlite-close (cdr ema--history-db)))
     (setq ema--history-db nil)))
 
+(defun ema--history-migrate (db)
+  "Bring the tables of an older database in DB up to the schema."
+  (unless (sqlite-select
+           db "select 1 from pragma_table_info('cells') where name = 'spill'")
+    (sqlite-execute db "alter table cells add column spill text")))
+
 (defun ema--history ()
   "Return the open history database, or nil when history is off."
   (when (and ema-history-enabled
@@ -138,6 +145,7 @@
         (make-directory (file-name-directory file) t)
         (let ((db (sqlite-open file)))
           (dolist (sql ema--history-schema) (sqlite-execute db sql))
+          (ema--history-migrate db)
           (setq ema--history-db (cons file db))))
       (cdr ema--history-db))))
 
@@ -236,13 +244,15 @@ COLUMN is the name of the project column (default \"project\")."
              (plist-get usage :in) (plist-get usage :cached) (plist-get usage :out)
              stop error (float-time))))))
 
-(defun ema--history-cell (conversation n code result status ms)
-  "Record cell N of CONVERSATION."
+(defun ema--history-cell (conversation n code result status ms &optional spills)
+  "Record cell N of CONVERSATION.
+SPILLS are the files with the whole text of its cut parts."
   (ema--with-history db
     (sqlite-execute
-     db "insert into cells (conversation, n, code, result, status, ms, time)
-         values (?, ?, ?, ?, ?, ?, ?)"
-     (list conversation n code result (symbol-name status) ms (float-time)))
+     db "insert into cells (conversation, n, code, result, spill, status, ms, time)
+         values (?, ?, ?, ?, ?, ?, ?, ?)"
+     (list conversation n code result (and spills (string-join spills "\n"))
+           (symbol-name status) ms (float-time)))
     (sqlite-execute
      db "insert into history_fts (text, kind, conversation, ref) values (?, ?, ?, ?)"
      (list (concat code "\n" result) "cell" conversation n))))
@@ -414,14 +424,17 @@ Use it to read old conversations and to analyze runs.  Tables:
   messages (conversation, seq, role, content, request, time)
   calls    (conversation, provider, model, ms, tokens_in, tokens_cached,
             tokens_out, stop, error, time)
-  cells    (conversation, n, code, result, status, ms, time)
+  cells    (conversation, n, code, result, spill, status, ms, time)
   prompts  (hash, text)       -- system prompts; conversations.prompt
   memories (id, project, title, body, created, updated)
 Times are unix seconds: datetime(time, \\='unixepoch\\=', \\='localtime\\=').
 messages.content is the JSON array of blocks as sent to the model
 \(json_each and json_extract work); messages.request is the user's own
 words on a request message and null elsewhere.  cells.status is done or
-error.  At most LIMIT rows come back (default 200).
+error.  cells.spill lists, one path per line, the files with the whole
+text of the cut parts of a result (null when nothing was cut); a file
+may be gone, as the system cleans /tmp.  At most LIMIT rows come back
+(default 200).
 Example: select n, status, ms, substr(code, 1, 80) from cells
          where conversation = 12 order by n"
   (let ((db (ema--history-or-error)))

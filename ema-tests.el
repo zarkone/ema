@@ -130,16 +130,58 @@ The directory is not a project, so the chat is \"*ema*\"."
   (should-not (string-match-p "tool" (ema-eval-cell "(car 1)")))
   (should (equal (ema-eval-cell "(condition-case nil (ema-doc) (error 7))") "=> 7")))
 
+(ert-deftest ema-project-files-pages ()
+  (let* ((root "/tmp/ema-pf/")
+         (ema-project-files-page 10)
+         (all (mapcar (lambda (i) (format "%sf%02d.txt" root i)) (number-sequence 1 25))))
+    (cl-letf (((symbol-function 'project-current) (lambda (&rest _) 'pr))
+              ((symbol-function 'project-root) (lambda (_) root))
+              ((symbol-function 'project-files) (lambda (_) all)))
+      (let ((page (ema-project-files)))
+        (should (= 11 (length page)))
+        (should (equal "f01.txt" (car page)))
+        (should (string-match-p "files 1-10 of 25; next page: (ema-project-files nil nil 10)"
+                                (car (last page)))))
+      (let ((page (ema-project-files nil nil 20)))
+        (should (equal '("f21.txt" "f22.txt" "f23.txt" "f24.txt" "f25.txt") page)))
+      (should-not (ema-project-files nil nil 25))
+      (let ((page (ema-project-files "f1" nil)))
+        (should (= 10 (length page)))
+        (should (equal "f19.txt" (car (last page))))))))
+
 (ert-deftest ema-cell-state-persists ()
   (ema-eval-cell "(setq ema-tests--kept 41)")
   (should (equal (ema-eval-cell "(1+ ema-tests--kept)") "=> 42")))
 
 (ert-deftest ema-cell-large-value-is-stubbed ()
   (let* ((ema-digest-limit 50)
+         (ema-spill-directory (make-temp-file "ema-spill" t))
          (digest (ema-eval-cell "(make-string 500 ?x)")))
-    (should (string-match "(ema-value \\([0-9]+\\))" digest))
-    (should (= 500 (length (ema-value (string-to-number (match-string 1 digest))))))
-    (should (= 500 (length (substring (ema-eval-cell "(make-string 500 ?x)" t) 3))))))
+    (unwind-protect
+        (progn
+          ;; a string: the whole text is in a private file
+          (should (string-match "is in \\(.+\\.txt\\):" digest))
+          (let ((file (match-string 1 digest)))
+            (should (equal (string-to-multibyte (make-string 500 ?x))
+                           (string-to-multibyte (ema-buffer-text file))))
+            (should (= #o600 (file-modes file)))
+            (should (= #o700 (file-modes ema-spill-directory))))
+          (should-not (string-match-p "ema-value" digest))
+          (should (= 500 (length (substring (ema-eval-cell "(make-string 500 ?x)" t) 3))))
+          ;; a list: the file and the object
+          (let ((digest (ema-eval-cell "(make-list 100 'abc)")))
+            (should (string-match "(ema-value \\([0-9]+\\))" digest))
+            (should (= 100 (length (ema-value (string-to-number (match-string 1 digest))))))
+            (should (string-match-p "is in .+\\.txt" digest)))
+          ;; an error is cut too
+          (let ((digest (ema-eval-cell "(signal 'wrong-type-argument (list (make-string 500 ?y)))")))
+            (should (< (length digest) 600))
+            (should (string-match-p "is in .+\\.txt" digest)))
+          ;; a file that cannot be written: the object is kept, as before
+          (let ((ema-spill-directory "/proc/ema-no-such/dir"))
+            (should (string-match "(ema-value [0-9]+)"
+                                 (ema-eval-cell "(make-string 500 ?x)")))))
+      (delete-directory ema-spill-directory t))))
 
 (ert-deftest ema-tool-save-and-reload ()
   (ema-tests--with-chat
@@ -736,6 +778,37 @@ The directory is not a project, so the chat is \"*ema*\"."
 
 (defun ema-tests--reply (&rest blocks)
   (list :content (vconcat blocks) :stop "end_turn" :usage '(:in 10 :cached 5 :out 3)))
+
+(ert-deftest ema-history-points-at-spill-files ()
+  (ema-tests--with-chat
+   (let* ((ema-spill-directory (make-temp-file "ema-spill" t))
+          (ema-digest-limit 50)
+          (script (list (list :content (vector '(:type "tool_use" :id "t1" :name "eval"
+                                                 :input (:code "(list (make-string 200 ?q) 1)")))
+                              :stop "tool_use" :usage '(:in 1 :cached 0 :out 1))
+                        (ema-tests--reply '(:type "text" :text "Done.")))))
+     (unwind-protect
+         (progn
+           (cl-letf (((symbol-function 'ema-llm-request)
+                      (lambda (_s _m _t callback &rest _) (funcall callback (pop script)) nil)))
+             (ema-submit "cut something"))
+           (let* ((id (with-current-buffer "*ema*" ema--conversation))
+                  (file (expand-file-name (format "c%d-1-value.txt" id)
+                                          ema-spill-directory)))
+             ;; the file is named after the cell, and the history lists it
+             (should (file-exists-p file))
+             (should (equal (ema-history-sql "select spill from cells") (list (list file))))
+             (should (string-match-p (regexp-quote file)
+                                     (caar (ema-history-sql "select result from cells"))))))
+       (delete-directory ema-spill-directory t)))))
+
+(ert-deftest ema-history-adds-the-spill-column ()
+  (let ((db (sqlite-open)))
+    (sqlite-execute db "create table cells (id integer primary key, n integer)")
+    (sqlite-execute db "insert into cells (n) values (1)")
+    (ema--history-migrate db)
+    (ema--history-migrate db)           ; twice is fine
+    (should (equal (sqlite-select db "select n, spill from cells") '((1 nil))))))
 
 (ert-deftest ema-history-records-and-resumes ()
   (ema-tests--with-chat
