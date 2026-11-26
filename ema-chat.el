@@ -177,6 +177,7 @@
     (define-key map (kbd "C-c C-r") #'ema-continue)
     (define-key map (kbd "C-c C-l") #'ema-cells)
     (define-key map (kbd "C-c C-o") #'ema-resume)
+    (define-key map (kbd "C-c C-q") #'quit-window)
     (define-key map (kbd "M-p") #'ema-history-previous)
     (define-key map (kbd "M-n") #'ema-history-next)
     map))
