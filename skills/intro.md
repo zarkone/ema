@@ -28,6 +28,7 @@ help them write and review it.
 | Change | Propose a diff that the user accepts; make a dictated edit | `ema-suggest`, `ema-edit` |
 | Ask | Options or yes/no in the minibuffer | `ema-choose`, `ema-confirm` |
 | Run | Builds, tests and linters without a freeze; quick commands | `ema-run`, `ema-run-result`, `ema-shell` |
+| Web | Search the web through Gemini with Google Search grounding; answer plus numbered sources | `ema-web-search` |
 | Git | Git through magit when the user has it | `ema-git`, the magit commands |
 | Packages | See what is installed, search the archives, install after a yes | `ema-packages`, `ema-package-search`, `ema-install` |
 | Tasks | Plans and todos in org files, the global agenda | skill `organizer` |

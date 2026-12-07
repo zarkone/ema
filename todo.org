@@ -173,3 +173,8 @@ CLOSED: [2026-11-18 Wed 11:59]
 
 * TODO take a look at history migration
 consider refactoring into a more generalized/centralized migration process
+
+* DONE I need to add a web-search tool
+CLOSED: [2026-12-07 Mon 10:48]
+i added gemini secret to secrets. I want to use it to do AI web search
+via api they provide (grounded api?)

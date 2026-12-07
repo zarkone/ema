@@ -634,6 +634,32 @@ The directory is not a project, so the chat is \"*ema*\"."
           (should (string-match-p "done-marker" (plist-get r :output)))))
     (when (get-buffer "*ema-run: t*") (kill-buffer "*ema-run: t*"))))
 
+(ert-deftest ema-web-search-uses-the-gemini-row ()
+  (let ((ema-providers '((gemini :api gemini :model "m1" :url "https://x/v1/models"
+                                 :key "llm.key.test")))
+        (ema-secret-function (lambda (_) "k"))
+        cfg)
+    (cl-letf (((symbol-function 'call-process-region)
+               (lambda (&rest args)
+                 (setq cfg (with-temp-buffer
+                             (insert-file-contents (nth 10 args))
+                             (buffer-string)))
+                 (erase-buffer)
+                 (insert "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"A.\"}]},\"groundingMetadata\":{\"webSearchQueries\":[\"q\"],\"groundingChunks\":[{\"web\":{\"uri\":\"https://u\",\"title\":\"T\"}}]}}]}")
+                 0)))
+      (should (equal (ema-web-search "x")
+                     "A.\n\nSearched: q\n\nSources:\n[1] T - https://u"))
+      (should (string-match-p "models/m1:generateContent" cfg))
+      (should (string-match-p "x-goog-api-key: k" cfg))
+      (ema-web-search "x" "m2")
+      (should (string-match-p "models/m2:generateContent" cfg)))
+    (cl-letf (((symbol-function 'call-process-region)
+               (lambda (&rest _) (erase-buffer)
+                 (insert "{\"error\":{\"message\":\"bad key\"}}") 0)))
+      (should-error (ema-web-search "x")))
+    (let ((ema-providers nil))
+      (should-error (ema-web-search "x")))))
+
 (ert-deftest ema-git-without-magit ()
   (let ((default-directory (file-name-as-directory (make-temp-file "ema-git" t))))
     (unwind-protect

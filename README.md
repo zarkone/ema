@@ -35,6 +35,7 @@ degree.
 | **Change** | Proposes a diff that you accept or decline; edits directly only what you dictate. All edits of a turn are one undo step | `ema-suggest`, `ema-edit` |
 | **Ask** | Options and yes/no questions in the minibuffer | `ema-choose`, `ema-confirm` |
 | **Run** | Builds, tests and linters in a compilation buffer, without a freeze; git through magit when you have it | `ema-run`, `ema-git`, `ema-shell` |
+| **Search the web** | Asks Gemini with Google Search grounding; returns an answer with its sources. Model and key come from the `gemini` row of `ema-providers` | `ema-web-search` |
 | **Plan** | Plans and todos in a `todo.org` for each project; offers the file to your global org agenda | `ema-todo-add`, `ema-todos`, `ema-agenda-add` |
 | **Remember** | Every conversation, model call and cell goes to SQLite. Short facts are kept as memories, for a project or global | `ema-history`, `ema-history-sql`, `ema-memory-save` |
 | **Grow** | Stores new tools, shortcuts and know-how; changes its own source behind a test gate | `ema-tool-save`, `ema-action-save`, `ema-skill-save`, `ema-self-check` |
@@ -98,7 +99,10 @@ machine llm.key.anthropic login ema password sk-ant-...
 ```
 
 The names are the `:key` of each provider in `ema-providers`:
-`llm.key.anthropic`, `llm.key.openrouter`, `llm.key.openai`.
+`llm.key.anthropic`, `llm.key.openrouter`, `llm.key.openai`. The
+`gemini` row, `llm.key.gemini`, is not a chat provider: it serves
+`ema-web-search` (a key from Google AI Studio; its `:model` is an alias
+that follows the newest Flash model).
 
 `M-x ema-secret-set` adds a key: you pick the name and type the value
 into the minibuffer. The value is not shown and goes straight to the

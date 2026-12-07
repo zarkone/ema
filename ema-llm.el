@@ -62,10 +62,16 @@
                 :key "llm.key.openrouter")
     (openai     :api openai :model "gpt-5"
                 :url "https://api.openai.com/v1/chat/completions"
-                :key "llm.key.openai"))
+                :key "llm.key.openai")
+    (gemini     :api gemini :model "gemini-flash-latest"
+                :url "https://generativelanguage.googleapis.com/v1beta/models"
+                :key "llm.key.gemini"))
   "Alist of (NAME . PLIST).  PLIST keys: :api (`anthropic' or `openai',
 the wire format), :url, :model, :key (a name for `ema-secret'; nil for
-a keyless local server), :effort (Anthropic only), :max-tokens.")
+a keyless local server), :effort (Anthropic only), :max-tokens.
+The `gemini' row is the web search of `ema-web-search' (:api `gemini',
+:url the models endpoint, :model an id or an alias).  It is not a chat
+provider: a switch to it fails its test.")
 
 (defvar ema-provider 'anthropic
   "The fallback provider, a key of `ema-providers'.

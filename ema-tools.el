@@ -56,6 +56,7 @@
 (require 'vc)
 (require 'grep)
 (require 'eieio)
+(require 'ema-llm)
 
 (declare-function eglot-project-nickname "eglot")
 (declare-function eglot-current-server "eglot")
@@ -1034,6 +1035,73 @@ the command still runs, do other work or end your turn and say so."
       (list :status (or ema--run-status
                         (if (get-buffer-process buf) "running" "unknown"))
             :output (buffer-substring-no-properties (point-min) (point-max))))))
+
+;;;; The web: search through Gemini
+
+(defun ema--web-search-format (json)
+  "Return the answer text, the queries and the sources of Gemini reply JSON."
+  (let* ((cand (aref (plist-get json :candidates) 0))
+         (text (mapconcat (lambda (p) (or (plist-get p :text) ""))
+                          (plist-get (plist-get cand :content) :parts) ""))
+         (meta (plist-get cand :groundingMetadata))
+         (queries (append (plist-get meta :webSearchQueries) nil))
+         (n 0))
+    (concat text
+            (when queries
+              (concat "\n\nSearched: " (string-join queries "; ")))
+            (when (plist-get meta :groundingChunks)
+              (concat "\n\nSources:\n"
+                      (mapconcat (lambda (c)
+                                   (let ((w (plist-get c :web)))
+                                     (format "[%d] %s - %s" (cl-incf n)
+                                             (plist-get w :title)
+                                             (plist-get w :uri))))
+                                 (plist-get meta :groundingChunks) "\n"))))))
+
+(defun ema--web-search-request (query p model)
+  "Ask MODEL of provider plist P for QUERY, grounded in Google Search.
+Return the parsed JSON.  curl does the call: url.el hangs on the 401 of
+a bad key.  The key goes to curl in a temporary file that only the user
+can read."
+  (let ((cfg (make-temp-file "ema-gem"))
+        (body (ema--json-encode
+               (list :contents (vector (list :role "user"
+                                             :parts (vector (list :text query))))
+                     :tools (vector (list :google_search (make-hash-table)))))))
+    (set-file-modes cfg #o600)
+    (unwind-protect
+        (progn
+          (with-temp-file cfg
+            (insert "url = \"" (plist-get p :url) "/" model ":generateContent\"\n"
+                    "header = \"x-goog-api-key: " (ema-secret (plist-get p :key)) "\"\n"
+                    "header = \"content-type: application/json\"\n"))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert body)
+            (let ((code (call-process-region (point-min) (point-max) "curl" t t nil
+                                             "-sS" "-m" "60" "-K" cfg
+                                             "--data-binary" "@-")))
+              (unless (eq code 0)
+                (error "web-search: curl exited with %s: %s" code (buffer-string)))
+              (ema--json-parse (decode-coding-string (buffer-string) 'utf-8)))))
+      (delete-file cfg))))
+
+(ema-deftool ema-web-search (query &optional model)
+  "Search the web with Gemini and Google Search; return an answer with sources.
+QUERY is a question or search request in plain words.  MODEL is a Gemini
+model id; the default is the model of the `gemini' row of
+`ema-providers', whose key is llm.key.gemini.  Returns the answer text,
+then the search queries Gemini ran, then numbered sources (title and
+URL; the URLs are Google redirect links that open in a browser).  Waits
+for the answer, 60 seconds at most.  Signals an error with the message
+of the API when the call fails."
+  (let* ((p (or (alist-get 'gemini ema-providers)
+                (error "web-search: no gemini row in ema-providers")))
+         (json (ema--web-search-request query p (or model (plist-get p :model)))))
+    (when (plist-get json :error)
+      (error "web-search: %s"
+             (or (plist-get (plist-get json :error) :message) "unknown error")))
+    (ema--web-search-format json)))
 
 ;;;; Git: through magit when the user has it
 
