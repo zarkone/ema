@@ -802,13 +802,55 @@ The directory is not a project, so the chat is \"*ema*\"."
                                      (caar (ema-history-sql "select result from cells"))))))
        (delete-directory ema-spill-directory t)))))
 
-(ert-deftest ema-history-adds-the-spill-column ()
-  (let ((db (sqlite-open)))
-    (sqlite-execute db "create table cells (id integer primary key, n integer)")
-    (sqlite-execute db "insert into cells (n) values (1)")
-    (ema--history-migrate db)
-    (ema--history-migrate db)           ; twice is fine
-    (should (equal (sqlite-select db "select n, spill from cells") '((1 nil))))))
+(defun ema-tests--columns (db table)
+  (mapcar #'car (sqlite-select
+                 db (format "select name from pragma_table_info('%s')" table))))
+
+(ert-deftest ema-history-migrates-by-version ()
+  (let ((latest (apply #'max (mapcar #'car ema--history-migrations))))
+    ;; a new database has the newest schema, and says so
+    (let ((db (sqlite-open)))
+      (ema--history-upgrade db)
+      (should (member "spill" (ema-tests--columns db "cells")))
+      (should (= latest (ema--history-version db))))
+    ;; a database from before the column and before versions
+    (let ((db (sqlite-open)))
+      (ema--history-upgrade db)
+      (sqlite-execute db "alter table cells drop column spill")
+      (sqlite-execute db "pragma user_version = 0")
+      (sqlite-execute db "insert into cells (conversation, n, code, time) values (1, 1, 'x', 0)")
+      (ema--history-upgrade db)
+      (should (equal '((1 nil)) (sqlite-select db "select n, spill from cells")))
+      (should (= latest (ema--history-version db)))
+      ;; again: nothing happens
+      (ema--history-upgrade db)
+      (should (equal '((1 nil)) (sqlite-select db "select n, spill from cells"))))
+    ;; a database that has the column but no version (migrated by hand)
+    (let ((db (sqlite-open)))
+      (ema--history-upgrade db)
+      (sqlite-execute db "pragma user_version = 0")
+      (ema--history-upgrade db)
+      (should (= latest (ema--history-version db))))
+    ;; a migration that fails leaves the old version, and the data
+    (let* ((db (sqlite-open))
+           (ema--history-migrations
+            (append ema--history-migrations
+                    (list (cons (1+ latest)
+                                (lambda (db)
+                                  (sqlite-execute db "alter table cells add column extra text")
+                                  (error "boom")))))))
+      (ema--history-upgrade db)         ; new: stamped with the newest
+      (should (= (1+ latest) (ema--history-version db)))
+      (sqlite-execute db "pragma user_version = 1")
+      (should-error (ema--history-upgrade db))
+      (should (= 1 (ema--history-version db)))
+      (should-not (member "extra" (ema-tests--columns db "cells"))))
+    ;; a database from a newer ema is left alone
+    (let ((db (sqlite-open)))
+      (ema--history-upgrade db)
+      (sqlite-execute db (format "pragma user_version = %d" (+ 5 latest)))
+      (ema--history-upgrade db)
+      (should (= (+ 5 latest) (ema--history-version db))))))
 
 (ert-deftest ema-history-records-and-resumes ()
   (ema-tests--with-chat

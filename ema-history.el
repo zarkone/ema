@@ -43,6 +43,7 @@
 
 ;;; Code:
 
+(require 'sqlite)
 (require 'ema-llm)
 (require 'ema-tools)
 
@@ -129,11 +130,44 @@
     (ignore-errors (sqlite-close (cdr ema--history-db)))
     (setq ema--history-db nil)))
 
-(defun ema--history-migrate (db)
-  "Bring the tables of an older database in DB up to the schema."
-  (unless (sqlite-select
-           db "select 1 from pragma_table_info('cells') where name = 'spill'")
-    (sqlite-execute db "alter table cells add column spill text")))
+;; The schema above is always the newest.  A database made by an older
+;; ema is brought up to it by the MIGRATIONS: changes to tables that
+;; exist, each with a version number, in order.  The database says which
+;; ones it has had in its `user_version'.  A new table or index needs no
+;; migration: the schema creates what is missing.
+
+(defconst ema--history-migrations
+  (list
+   (cons 1 (lambda (db)
+             ;; cells.spill.  Guarded, because the column was added before
+             ;; the databases had a version.
+             (unless (sqlite-select
+                      db "select 1 from pragma_table_info('cells') where name = 'spill'")
+               (sqlite-execute db "alter table cells add column spill text")))))
+  "The changes to existing tables: (VERSION . FUNCTION), the oldest first.
+FUNCTION gets the database and runs in a transaction.  To change a
+table, change `ema--history-schema' and add the next version here.")
+
+(defun ema--history-version (db)
+  "Return the number of the latest migration that DB has had."
+  (caar (sqlite-select db "pragma user_version")))
+
+(defun ema--history-upgrade (db)
+  "Create the tables of DB, and first migrate DB when an older ema made it."
+  (let ((made-before (sqlite-select
+                      db "select 1 from sqlite_master where name = 'conversations'"))
+        (latest (apply #'max 0 (mapcar #'car ema--history-migrations))))
+    ;; before the schema: an index there may need a column that is new
+    (when made-before
+      (dolist (migration ema--history-migrations)
+        (when (> (car migration) (ema--history-version db))
+          (with-sqlite-transaction db
+            (funcall (cdr migration) db)
+            (sqlite-execute db (format "pragma user_version = %d" (car migration)))))))
+    (dolist (sql ema--history-schema) (sqlite-execute db sql))
+    ;; a new database has the newest schema already
+    (unless made-before
+      (sqlite-execute db (format "pragma user_version = %d" latest)))))
 
 (defun ema--history ()
   "Return the open history database, or nil when history is off."
@@ -144,8 +178,7 @@
         (ema-history-close)
         (make-directory (file-name-directory file) t)
         (let ((db (sqlite-open file)))
-          (dolist (sql ema--history-schema) (sqlite-execute db sql))
-          (ema--history-migrate db)
+          (ema--history-upgrade db)
           (setq ema--history-db (cons file db))))
       (cdr ema--history-db))))
 
